@@ -25,13 +25,12 @@ func New(registerCallback func() func(func() error)) *TaskQueue {
 	// this is to work around the fact that RegistrerCallback doesn't know about Task
 	// related to https://github.com/golang/go/issues/8082
 	internal := func() func(Task) {
-		f := registerCallback()
+		enqueueCallback := registerCallback()
 		return func(t Task) {
-			f(t)
+			enqueueCallback(t)
 		}
 	}
 	tq := &TaskQueue{
-		callback:         internal(),
 		registerCallback: internal,
 	}
 	return tq
@@ -44,6 +43,10 @@ func (tq *TaskQueue) Close() {
 	if tq.closed {
 		return
 	}
+	tq.closed = true
+	if tq.callback == nil {
+		tq.callback = tq.registerCallback()
+	}
 	if tq.callback == nil { // already something queued
 		tq.queue = append(tq.queue, func() error {
 			tq.Close()
@@ -51,8 +54,6 @@ func (tq *TaskQueue) Close() {
 		})
 		return
 	}
-
-	tq.closed = true
 	tq.callback(func() error { return nil })
 }
 
@@ -63,6 +64,9 @@ func (tq *TaskQueue) Queue(t Task) {
 	defer tq.m.Unlock()
 	if tq.closed {
 		return
+	}
+	if tq.callback == nil {
+		tq.callback = tq.registerCallback()
 	}
 	if tq.callback == nil { // already something queued
 		tq.queue = append(tq.queue, t)
